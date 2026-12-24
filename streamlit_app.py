@@ -8,7 +8,7 @@ COLUMNS = [
     "a_name", "a_age", "a_education", "a_location", "a_career",
     "a_ambition", "a_openness", "a_extraversion", "a_agreeableness",
     "a_conscientiousness", "a_chronotype", "a_spontaneity",
-    "a_expressiveness", "a_love_language",
+    "a_expressiveness", "a_love_language", "a_originalresults",
 ]
 
 LIKERT_OPTIONS = {
@@ -27,6 +27,16 @@ SLIDER_KEYS = {
     "conscienciosite": "slider_conscienciosite",
     "spontaneite": "slider_spontaneite",
     "expressivite": "slider_expressivite",
+}
+
+TRAIT_SHORT_CODES = {
+    "ambition": "amb",
+    "ouverture": "ope",
+    "extraversion": "ext",
+    "agreabilite": "agr",
+    "conscienciosite": "con",
+    "spontaneite": "spo",
+    "expressivite": "exp",
 }
 
 for slider_key in SLIDER_KEYS.values():
@@ -63,9 +73,23 @@ def calculer_scores_questionnaire(reponses: dict[str, int]) -> dict[str, float]:
     }
 
 
+def formater_originalresults(scores_quiz: dict[str, float], valeurs_envoyees: dict[str, float]) -> str:
+    modifie = any(
+        abs(float(scores_quiz[trait]) - float(valeurs_envoyees[trait])) > 1e-6
+        for trait in SLIDER_KEYS
+    )
+    statut = "altered" if modifie else "intact"
+    details = ";".join(
+        f"{TRAIT_SHORT_CODES[trait]}={float(scores_quiz[trait]):.2f}"
+        for trait in SLIDER_KEYS
+    )
+    return f"{statut};{details}"
+
+
 def faire_row(
     a_name, a_age, a_educ, a_envi, a_carriere, a_ambi, a_ouver,
     a_extra, a_agrea, a_cons, a_chrono, a_sponta, a_express, a_langage,
+    a_originalresults,
 ) -> pd.DataFrame:
     return pd.DataFrame([{
         "a_name": (a_name or "").strip(),
@@ -82,6 +106,7 @@ def faire_row(
         "a_spontaneity": float(a_sponta),
         "a_expressiveness": float(a_express),
         "a_love_language": LANGAGE_MAP[a_langage],
+        "a_originalresults": a_originalresults,
     }])
 
 
@@ -89,11 +114,11 @@ def ajouter_profil_sheets(nouvelle_ligne: pd.DataFrame) -> None:
     conn = st.connection("gsheets", type=GSheetsConnection)
     existant = conn.read(worksheet="profils", ttl=0)
     if existant is None or existant.empty:
-        mis_a_jour = nouvelle_ligne
+        mis_a_jour = nouvelle_ligne.reindex(columns=COLUMNS)
     else:
         existant = existant.dropna(how="all")
         existant = existant.reindex(columns=COLUMNS)
-        mis_a_jour = pd.concat([existant, nouvelle_ligne], ignore_index=True)
+        mis_a_jour = pd.concat([existant, nouvelle_ligne.reindex(columns=COLUMNS)], ignore_index=True)
     conn.update(worksheet="profils", data=mis_a_jour)
 
 
@@ -186,26 +211,38 @@ if envoyer:
         st.error("Choisis un environnement avant d'envoyer.")
         st.stop()
 
+    scores_quiz = calculer_scores_questionnaire(quiz_responses)
+
     traits_vals = [
         a_ambition, a_ouverture, a_extraversion, a_agreabilite,
         a_consciensiosite, a_spontaneite, a_expressivite,
     ]
     if all(v == 0.00 for v in traits_vals):
-        scores_estimes = calculer_scores_questionnaire(quiz_responses)
-        a_ambition = float(scores_estimes["ambition"])
-        a_ouverture = float(scores_estimes["ouverture"])
-        a_extraversion = float(scores_estimes["extraversion"])
-        a_agreabilite = float(scores_estimes["agreabilite"])
-        a_consciensiosite = float(scores_estimes["conscienciosite"])
-        a_spontaneite = float(scores_estimes["spontaneite"])
-        a_expressivite = float(scores_estimes["expressivite"])
+        a_ambition = float(scores_quiz["ambition"])
+        a_ouverture = float(scores_quiz["ouverture"])
+        a_extraversion = float(scores_quiz["extraversion"])
+        a_agreabilite = float(scores_quiz["agreabilite"])
+        a_consciensiosite = float(scores_quiz["conscienciosite"])
+        a_spontaneite = float(scores_quiz["spontaneite"])
+        a_expressivite = float(scores_quiz["expressivite"])
         st.info("Réponses du test de personnalité appliquées automatiquement.")
+
+    valeurs_envoyees = {
+        "ambition": float(a_ambition),
+        "ouverture": float(a_ouverture),
+        "extraversion": float(a_extraversion),
+        "agreabilite": float(a_agreabilite),
+        "conscienciosite": float(a_consciensiosite),
+        "spontaneite": float(a_spontaneite),
+        "expressivite": float(a_expressivite),
+    }
+    original_results = formater_originalresults(scores_quiz, valeurs_envoyees)
 
     profil = faire_row(
         nom, age, a_education, a_environnement, a_carriere,
         a_ambition, a_ouverture, a_extraversion, a_agreabilite,
         a_consciensiosite, a_chronotype, a_spontaneite, a_expressivite,
-        a_langage,
+        a_langage, original_results,
     )
 
     try:
